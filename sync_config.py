@@ -127,6 +127,18 @@ def build_payload_from_env(env):
     if env.get('SERVERCHAN_SENDKEY'):
         payload['serverchan'] = {'sendkey': env['SERVERCHAN_SENDKEY']}
 
+    telegram = {}
+    if env.get('TELEGRAM_BOT_TOKEN'):
+        telegram['bot_token'] = env['TELEGRAM_BOT_TOKEN']
+    if env.get('TELEGRAM_CHAT_ID'):
+        telegram['chat_id'] = env['TELEGRAM_CHAT_ID']
+    if env.get('TELEGRAM_API_HOST'):
+        telegram['api_host'] = env['TELEGRAM_API_HOST']
+    if env.get('TELEGRAM_THREAD_ID'):
+        telegram['thread_id'] = env['TELEGRAM_THREAD_ID']
+    if telegram:
+        payload['telegram'] = telegram
+
     return payload
 
 
@@ -179,6 +191,15 @@ def cmd_pull(args, env):
         sc = data.get('serverchan', {})
         if sc.get('sendkey') and not env.get('SERVERCHAN_SENDKEY'):
             update_env_var('SERVERCHAN_SENDKEY', sc['sendkey'])
+        tg = data.get('telegram', {})
+        if tg.get('bot_token') and not env.get('TELEGRAM_BOT_TOKEN'):
+            update_env_var('TELEGRAM_BOT_TOKEN', str(tg['bot_token']))
+        if tg.get('chat_id') and not env.get('TELEGRAM_CHAT_ID'):
+            update_env_var('TELEGRAM_CHAT_ID', str(tg['chat_id']))
+        if tg.get('api_host') and not env.get('TELEGRAM_API_HOST'):
+            update_env_var('TELEGRAM_API_HOST', str(tg['api_host']))
+        if tg.get('thread_id') and not env.get('TELEGRAM_THREAD_ID'):
+            update_env_var('TELEGRAM_THREAD_ID', str(tg['thread_id']))
     print('提示: 通知配置如云端有而本地缺失，已自动补齐')
 
 
