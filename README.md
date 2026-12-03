@@ -402,6 +402,25 @@ schedule:
 
 ---
 
+#### Telegram Bot 推送
+
+支持通过 Telegram Bot 推送签到结果到个人私聊、群组或频道。
+
+##### 获取配置
+1. 在 Telegram 中找到 `@BotFather`，发送 `/newbot` 创建机器人并获取 **Bot Token**。
+2. 给机器人发送一条任意消息激活会话，通过 `@userinfobot` 或 `https://api.telegram.org/bot<TOKEN>/getUpdates` 获取你的 **Chat ID**。
+
+##### 添加 GitHub Repository Secrets
+
+| Secret 名称 | 说明 | 是否必须 |
+|-------------|------|----------|
+| `TELEGRAM_BOT_TOKEN` | Telegram Bot Token | 是 |
+| `TELEGRAM_CHAT_ID` | 接收通知的 Chat ID（个人/群组/频道） | 是 |
+| `TELEGRAM_API_HOST` | 自定义 Bot API 反代地址（默认 `https://api.telegram.org`） | 否 |
+| `TELEGRAM_THREAD_ID` | 群组话题 ID（Forum Topic 的 `message_thread_id`） | 否 |
+
+---
+
 #### 通知内容示例
 
 ```

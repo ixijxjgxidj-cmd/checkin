@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 """
 通知推送模块
-支持邮件推送和 ServerChan 推送
+支持邮件推送、ServerChan 推送和 Telegram Bot 推送
 """
 
 import os
+import html
 import json
 import smtplib
 from email.mime.text import MIMEText
@@ -337,3 +338,155 @@ def send_serverchan_notification(results: List[Dict[str, Any]], execution_time: 
     except Exception as e:
         print(f'[ServerChan] 推送异常: {e}')
         return False
+
+
+def _escape_tg_html(text: Any) -> str:
+    """转义 Telegram HTML 特殊字符"""
+    return html.escape(str(text), quote=False)
+
+
+def build_report_telegram_html(results: List[Dict[str, Any]], execution_time: str) -> str:
+    """构建 Telegram HTML 格式签到报告"""
+    success_list = [r for r in results if r.get('success')]
+    fail_list = [r for r in results if not r.get('success')]
+
+    lines = [
+        '📋 <b>NewAPI 签到报告</b>',
+        f'🕒 执行时间: <code>{_escape_tg_html(execution_time)}</code>',
+        ''
+    ]
+
+    if success_list:
+        lines.append(f'✅ <b>成功 ({len(success_list)}个)</b>')
+        for r in success_list:
+            name = _escape_tg_html(r.get('name', '未知账号'))
+            quota = r.get('quota_awarded') or 0
+            quota_str = f'+{format_quota(quota)}' if quota > 0 else '-'
+            checkin_count = r.get('checkin_count')
+            detail = f'已签 {checkin_count} 天' if checkin_count else r.get('message', '成功')
+            detail_esc = _escape_tg_html(detail)
+            lines.append(f'• <b>{name}</b> | {quota_str} | {detail_esc}')
+            lottery = r.get('lottery') or []
+            if lottery:
+                lottery_esc = _escape_tg_html(' / '.join(lottery))
+                lines.append(f'  🎁 {lottery_esc}')
+        lines.append('')
+
+    if fail_list:
+        lines.append(f'❌ <b>失败 ({len(fail_list)}个)</b>')
+        for r in fail_list:
+            name = _escape_tg_html(r.get('name', '未知账号'))
+            raw_msg = r.get('message', '未知错误')
+            msg_esc = _escape_tg_html(raw_msg)
+            if r.get('session_expired') or 'session' in raw_msg.lower() or '认证' in raw_msg or '过期' in raw_msg:
+                msg_esc = f'⚠️ {msg_esc}'
+            lines.append(f'• <b>{name}</b>: {msg_esc}')
+            if r.get('advice'):
+                lines.append(f'  💡 <i>{_escape_tg_html(r["advice"])}</i>')
+        lines.append('')
+
+    total = len(results)
+    success_count = len(success_list)
+    fail_count = len(fail_list)
+
+    if fail_count == 0:
+        lines.append(f'<b>汇总</b>: 全部成功 ✨ ({success_count}/{total})')
+    elif success_count == 0:
+        lines.append(f'<b>汇总</b>: 全部失败 ⚠️ ({fail_count}/{total})')
+    else:
+        lines.append(f'<b>汇总</b>: 成功 {success_count}，失败 {fail_count}')
+
+    expired_accounts = [r for r in fail_list if r.get('session_expired') or
+                        'session' in r.get('message', '').lower() or
+                        '认证' in r.get('message', '') or
+                        '过期' in r.get('message', '')]
+    if expired_accounts:
+        lines.append('')
+        lines.append('⚠️ <b>注意</b>: 部分账号 Session 已失效，请及时更新 Cookie！')
+
+    return '\n'.join(lines)
+
+
+def _split_telegram_message(text: str, max_len: int = 4000) -> List[str]:
+    """按行拆分超长 Telegram 消息（单条上限 4096 字符）"""
+    if len(text) <= max_len:
+        return [text]
+
+    chunks = []
+    current = []
+    current_len = 0
+    for line in text.split('\n'):
+        line_len = len(line) + 1
+        if current and current_len + line_len > max_len:
+            chunks.append('\n'.join(current))
+            current = [line]
+            current_len = len(line)
+        else:
+            current.append(line)
+            current_len += line_len
+    if current:
+        chunks.append('\n'.join(current))
+    return chunks
+
+
+def send_telegram_notification(results: List[Dict[str, Any]], execution_time: Optional[str] = None) -> bool:
+    """
+    发送 Telegram Bot 推送
+
+    环境变量配置:
+        TELEGRAM_BOT_TOKEN: Telegram Bot Token（从 @BotFather 获取）
+        TELEGRAM_CHAT_ID: 接收消息的 Chat ID（个人/群组/频道 ID）
+        TELEGRAM_API_HOST: 可选，自定义 Bot API 反代地址（默认 https://api.telegram.org）
+        TELEGRAM_THREAD_ID: 可选，群组话题（Forum Topic）的 message_thread_id
+    """
+    bot_token = os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()
+    chat_id = os.environ.get('TELEGRAM_CHAT_ID', '').strip()
+    api_host = os.environ.get('TELEGRAM_API_HOST', '').strip().rstrip('/') or 'https://api.telegram.org'
+    thread_id = os.environ.get('TELEGRAM_THREAD_ID', '').strip()
+
+    if not bot_token or not chat_id:
+        print('[Telegram] 未配置 TELEGRAM_BOT_TOKEN 或 TELEGRAM_CHAT_ID，跳过通知')
+        return False
+
+    if requests is None:
+        print('[Telegram] 错误: 未安装 requests 库')
+        return False
+
+    if not execution_time:
+        execution_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+    message = build_report_telegram_html(results, execution_time)
+    chunks = _split_telegram_message(message)
+    url = f'{api_host}/bot{bot_token}/sendMessage'
+
+    all_ok = True
+    for idx, chunk in enumerate(chunks, 1):
+        payload = {
+            'chat_id': chat_id,
+            'text': chunk,
+            'parse_mode': 'HTML',
+            'disable_web_page_preview': True
+        }
+        if thread_id:
+            try:
+                payload['message_thread_id'] = int(thread_id)
+            except ValueError:
+                print(f'[Telegram] 警告: TELEGRAM_THREAD_ID ({thread_id}) 不是有效整数，已忽略')
+
+        try:
+            resp = requests.post(url, json=payload, timeout=15)
+            result = resp.json()
+            if resp.status_code == 200 and result.get('ok'):
+                if len(chunks) > 1:
+                    print(f'[Telegram] 推送成功 ({idx}/{len(chunks)})')
+                else:
+                    print('[Telegram] 推送成功')
+            else:
+                desc = result.get('description', f'HTTP {resp.status_code}')
+                print(f'[Telegram] 推送失败: {desc}')
+                all_ok = False
+        except Exception as e:
+            print(f'[Telegram] 推送异常: {e}')
+            all_ok = False
+
+    return all_ok

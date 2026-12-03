@@ -27,10 +27,15 @@ except ImportError:
     send_checkin_notification = None
 
 try:
-    from notifier import send_email_notification, send_serverchan_notification
+    from notifier import (
+        send_email_notification,
+        send_serverchan_notification,
+        send_telegram_notification,
+    )
 except ImportError:
     send_email_notification = None
     send_serverchan_notification = None
+    send_telegram_notification = None
 
 try:
     from lottery import run_for_account as lottery_run_for_account
@@ -702,6 +707,19 @@ def load_config_from_cloud(config_url: str, config_auth: str = None) -> Optional
                 if sc.get('sendkey'):
                     print('[云端] 已从云端加载 ServerChan 通知配置')
 
+            if data.get('telegram'):
+                tg = data['telegram']
+                if tg.get('bot_token') and not os.environ.get('TELEGRAM_BOT_TOKEN'):
+                    os.environ['TELEGRAM_BOT_TOKEN'] = str(tg['bot_token'])
+                if tg.get('chat_id') and not os.environ.get('TELEGRAM_CHAT_ID'):
+                    os.environ['TELEGRAM_CHAT_ID'] = str(tg['chat_id'])
+                if tg.get('api_host') and not os.environ.get('TELEGRAM_API_HOST'):
+                    os.environ['TELEGRAM_API_HOST'] = str(tg['api_host'])
+                if tg.get('thread_id') and not os.environ.get('TELEGRAM_THREAD_ID'):
+                    os.environ['TELEGRAM_THREAD_ID'] = str(tg['thread_id'])
+                if tg.get('bot_token') and tg.get('chat_id'):
+                    print('[云端] 已从云端加载 Telegram 通知配置')
+
             return accounts_str
         else:
             print('[云端] 配置格式错误: 无法解析账号列表')
@@ -976,6 +994,13 @@ def main():
         send_serverchan_notification(checkin_results, execution_time)
     elif os.environ.get('SERVERCHAN_SENDKEY'):
         print('[警告] 已配置 SERVERCHAN_SENDKEY 但无法导入通知模块')
+
+    # 发送 Telegram 通知
+    if send_telegram_notification and os.environ.get('TELEGRAM_BOT_TOKEN') and os.environ.get('TELEGRAM_CHAT_ID') and not (notify_only_fail and fail_count == 0):
+        print('正在发送 Telegram 通知...')
+        send_telegram_notification(checkin_results, execution_time)
+    elif os.environ.get('TELEGRAM_BOT_TOKEN') and os.environ.get('TELEGRAM_CHAT_ID') and not send_telegram_notification:
+        print('[警告] 已配置 Telegram 参数但无法导入通知模块')
 
     # 回写 .env（仅限从 .env 加载且 session 有更新的本地运行）
     if from_env_file and session_updated and not os.environ.get('GITHUB_ACTIONS'):
