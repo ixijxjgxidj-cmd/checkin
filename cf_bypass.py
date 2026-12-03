@@ -43,6 +43,8 @@ def detect_cloudflare_block(status_code: int, response_text: str) -> Tuple[bool,
     except (json.JSONDecodeError, ValueError):
         if '<!DOCTYPE' in response_text and ('Just a moment' in response_text or 'challenge-platform' in response_text or 'cf-challenge' in response_text):
             return True, 'Cloudflare Challenge (non-JSON HTML response)'
+        if ('var arg1=' in response_text or 'acw_sc__v2' in response_text) and '<script' in response_text.lower():
+            return True, 'WAF JS Challenge (acw_sc__v2 / arg1)'
 
     return False, ''
 
@@ -86,27 +88,40 @@ class CloudflareBypasser:
         解决 CF 验证挑战
         """
         for attempt in range(max_attempts):
-            title = page.title()
-            current_url = page.url
-            print(f'[CF 绕过] 检查 CF 验证状态 (尝试 {attempt + 1}/{max_attempts}): Title="{title[:50]}"')
+            try:
+                title = page.title()
+                body_html = page.content()
+            except Exception:
+                # 页面正在被 WAF JS 重定向/刷新，等待完成
+                print(f'[CF 绕过] 页面正在重定向刷新，等待完成 ({attempt + 1}/{max_attempts})...')
+                time.sleep(3)
+                continue
+
+            print(f'[CF 绕过] 检查验证状态 (尝试 {attempt + 1}/{max_attempts}): Title="{title[:50]}"')
 
             is_cf_challenge = (
                 'Just a moment' in title or
                 'Checking your browser' in title or
                 'Attention Required' in title or
-                'cloudflare' in title.lower() and 'challenge' in title.lower()
+                ('cloudflare' in title.lower() and 'challenge' in title.lower())
+            )
+            is_waf_js_challenge = (
+                'var arg1=' in body_html or
+                'acw_sc__v2' in body_html or
+                (not title.strip() and len(body_html) < 8000 and '<script' in body_html.lower())
             )
 
-            if not is_cf_challenge:
-                print(f'[CF 绕过] CF 验证已通过: Title="{title}"')
+            if not is_cf_challenge and not is_waf_js_challenge:
+                print(f'[CF 绕过] 验证已通过: Title="{title}"')
                 return True
 
-            print(f'[CF 绕过] CF 验证页面，等待自动解决 ({attempt + 1}/{max_attempts})...')
+            challenge_type = 'WAF JS' if is_waf_js_challenge else 'CF'
+            print(f'[CF 绕过] {challenge_type} 验证页面，等待自动解决 ({attempt + 1}/{max_attempts})...')
             try:
                 page.wait_for_load_state('networkidle', timeout=30000)
             except Exception:
                 pass
-            time.sleep(wait_seconds)
+            time.sleep(3 if is_waf_js_challenge else wait_seconds)
 
         title = page.title()
         is_cf_challenge = (
